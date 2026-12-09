@@ -154,8 +154,8 @@ function getPlatformCounts(rows, headers) {
   return counts;
 }
 
-// Classifies each issue by who answered it, based on the "O:"/"E:" markers
-// left in its Tier 2 Comments. Both present on the same issue -> "E+O";
+// Classifies each issue by who answered it, based on the "O:"/"E:"/"D-"/"P:" markers
+// left in its Tier 2 Comments. Several on the same issue -> "E+O", "E+O+P", etc.;
 // neither present (or the column is empty) -> "No match".
 function getTier2OwnerColumnIndices(headers) {
   return {
@@ -179,45 +179,26 @@ function getTier2OwnerMarkers(row, tier2CommentsColumnIndex, devTeamCommentsColu
     hasEngel: TIER_2_OWNER_MARKER_E.test(combinedText),
     hasOdana: TIER_2_OWNER_MARKER_O.test(combinedText),
     hasDiana: TIER_2_OWNER_MARKER_D.test(combinedText),
+    hasPatricia: TIER_2_OWNER_MARKER_P.test(combinedText),
   };
 }
 
 function getTier2OwnerCounts(rows, headers) {
   const { tier2CommentsColumnIndex, devTeamCommentsColumnIndex } = getTier2OwnerColumnIndices(headers);
   const counts = new Map([
-    ["Engel", 0],
-    ["Odana", 0],
-    ["Diana", 0],
-    ["E+O", 0],
-    ["E+D", 0],
-    ["O+D", 0],
-    ["E+O+D", 0],
+    ...TIER_2_KNOWN_OWNER_LABELS.map((label) => [label, 0]),
     ["No match", 0],
   ]);
 
   rows.forEach((row) => {
-    const { hasEngel, hasOdana, hasDiana } = getTier2OwnerMarkers(
+    const markers = getTier2OwnerMarkers(
       row,
       tier2CommentsColumnIndex,
       devTeamCommentsColumnIndex
     );
-
-    let owner = "No match";
-    if (hasEngel && hasOdana && hasDiana) {
-      owner = "E+O+D";
-    } else if (hasOdana && hasDiana) {
-      owner = "O+D";
-    } else if (hasEngel && hasDiana) {
-      owner = "E+D";
-    } else if (hasEngel && hasOdana) {
-      owner = "E+O";
-    } else if (hasDiana) {
-      owner = "Diana";
-    } else if (hasOdana) {
-      owner = "Odana";
-    } else if (hasEngel) {
-      owner = "Engel";
-    }
+    const owner = getTier2OwnerLabel(
+      TIER_2_OWNERS.filter((candidate) => markers[candidate.flag])
+    );
 
     counts.set(owner, (counts.get(owner) ?? 0) + 1);
   });

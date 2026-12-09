@@ -50,9 +50,10 @@ function describeActiveFilterSelection() {
     engelOwnerToggle.checked ? "Engel" : null,
     odanaOwnerToggle.checked ? "Odana" : null,
     dianaOwnerToggle.checked ? "Diana" : null,
+    patriciaOwnerToggle.checked ? "Patricia" : null,
   ].filter(Boolean);
 
-  if (owners.length > 0 && owners.length < 3) {
+  if (owners.length > 0 && owners.length < TIER_2_OWNERS.length) {
     parts.push(`answered by ${owners.join(" or ")}`);
   }
 

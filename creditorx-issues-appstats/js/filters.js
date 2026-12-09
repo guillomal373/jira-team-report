@@ -112,7 +112,7 @@ function getCoverageFilteredRows(rows, headers) {
 }
 
 // Each toggle, when on, accepts issues where that person's marker ("E:" for
-// Engel, "O:" for Odana) appears in Tier 2 Comments. Combines with OR, so
+// Engel, "O:" for Odana, "D-" for Diana, "P:" for Patricia) appears in Tier 2 Comments. Combines with OR, so
 // an "E+O" issue matches when EITHER toggle is on. With both off, the OR
 // is vacuous and nothing passes — same convention as Tracking Data.
 // The "New" toggle also lets through issues whose state is still "New": Tier 2 has not
@@ -121,6 +121,7 @@ function getTier2OwnerFilteredRows(rows, headers) {
   const includeEngel = engelOwnerToggle.checked;
   const includeOdana = odanaOwnerToggle.checked;
   const includeDiana = dianaOwnerToggle.checked;
+  const includePatricia = patriciaOwnerToggle.checked;
   const includeNew = newOwnerToggle.checked;
   const statusColumnIndex = headers.findIndex(
     (header) => normalizeColumnKey(header) === normalizeColumnKey(STATUS_COLUMN_NAME)
@@ -130,7 +131,7 @@ function getTier2OwnerFilteredRows(rows, headers) {
   const { tier2CommentsColumnIndex, devTeamCommentsColumnIndex } = getTier2OwnerColumnIndices(headers);
 
   return rows.filter((row) => {
-    const { hasEngel, hasOdana, hasDiana } = getTier2OwnerMarkers(
+    const { hasEngel, hasOdana, hasDiana, hasPatricia } = getTier2OwnerMarkers(
       row,
       tier2CommentsColumnIndex,
       devTeamCommentsColumnIndex
@@ -140,6 +141,7 @@ function getTier2OwnerFilteredRows(rows, headers) {
       (includeEngel && hasEngel) ||
       (includeOdana && hasOdana) ||
       (includeDiana && hasDiana) ||
+      (includePatricia && hasPatricia) ||
       (includeNew &&
         normalizeStatusForCharts(
           getEffectiveRawStatus(row, statusColumnIndex, tier2StateColumnIndex)

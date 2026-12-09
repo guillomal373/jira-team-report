@@ -311,14 +311,14 @@ function renderTier2OwnerDistribution(rows, headers) {
 
   const counts = getTier2OwnerCounts(rows, headers);
   const total = rows.length;
-  const knownOwners = ["Diana", "Engel", "Odana", "E+O", "E+D", "O+D", "E+O+D"];
+  const knownOwners = TIER_2_KNOWN_OWNER_LABELS;
   const knownTotal = knownOwners.reduce(
     (sum, owner) => sum + (counts.get(owner) ?? 0),
     0
   );
   const noMatchCount = counts.get("No match") ?? 0;
 
-  tier2OwnerSubtitle.textContent = `Who answered each issue for ${describeDateRangeSelection()}, from Tier 2 Comments and Dev Team Comments. Issues with no "O:"/"E:"/"D-" marker are listed separately.`;
+  tier2OwnerSubtitle.textContent = `Who answered each issue for ${describeDateRangeSelection()}, from Tier 2 Comments and Dev Team Comments. Issues with no "O:"/"E:"/"D-"/"P:" marker are listed separately.`;
 
   if (total === 0) {
     const empty = document.createElement("p");
