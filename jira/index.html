@@ -197,6 +197,22 @@
             </div>
         </section> -->
 
+        <div class="report-tabs" role="tablist" aria-label="Report sections">
+            <button type="button" class="report-tab is-active" role="tab" id="tab-btn-story-points" aria-selected="true" aria-controls="tab-story-points" data-report-tab="story-points">Story Points</button>
+            <button type="button" class="report-tab" role="tab" id="tab-btn-bugs" aria-selected="false" aria-controls="tab-bugs" tabindex="-1" data-report-tab="bugs">Bugs</button>
+        </div>
+
+        <div class="report-tab-panel" id="tab-story-points" role="tabpanel" aria-labelledby="tab-btn-story-points" data-report-panel="story-points">
+        <section class="trend-section sp-summary">
+            <div class="trend-card">
+                <div class="trend-header-text">
+                    <h3 class="trend-main-title">Sprint Summary</h3>
+                    <p class="workload-desc">Story points committed, completed and at risk in the selected sprint. Hover a tile for its definition.</p>
+                </div>
+                <div class="bug-kpis" data-sp-kpis></div>
+            </div>
+        </section>
+
         <section class="trend-section">
             <div class="trend-card">
                 <div class="trend-card-header">
@@ -207,6 +223,10 @@
                 </div>
                 <div class="trend-subrow">
                     <span class="trend-subtag">Daily story points trend</span>
+                    <span class="info-tip">
+                        <button type="button" class="info-tip__btn" aria-label="About this chart: Story points by sprint status" aria-expanded="false" aria-describedby="info-sp-sprint-status" data-info-tip>i</button>
+                        <span class="info-tip__panel" role="tooltip" id="info-sp-sprint-status"><strong>What it shows</strong>One stacked bar per sprint with its story points split by Jira status (To Do, In Progress, In Review, Done, Ready for Deployment, Blocked...). The dashed line is the average total of the last 10 sprints that had the full 7-member team. Use the arrows to scroll to older sprints.<strong>Goal</strong>See how much of the planned work each sprint really finished versus what stayed open, and compare each sprint size against the team usual output to spot over- or under-commitment.</span>
+                    </span>
                 </div>
                 <div class="trend-grid">
                     <div class="trend-chart trend-chart--scrollable">
@@ -219,7 +239,13 @@
                         <button type="button" class="trend-scroll-nav trend-scroll-nav--next" id="sprintTrendScrollNext" aria-label="Sprints siguientes">&#10095;</button>
                     </div>
                     <div class="trend-chart trend-chart--members">
-                        <div class="trend-subtag trend-subtag--chart">Story Points Done + Ready for Deployment per member</div>
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Story Points Done + Ready for Deployment per member</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Story points done per member" aria-expanded="false" aria-describedby="info-sp-member-trend" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-sp-member-trend"><strong>What it shows</strong>One line per member with the running total of story points completed (Done + Ready for Deployment) during the selected sprint. Each point is placed on the day the issue was last updated in Jira, which approximates the day it was finished.<strong>Goal</strong>Follow the pace of delivery through the sprint and who is contributing, so a sprint that is finishing late shows up early. If an issue is edited after closing, its point can move.</span>
+                            </span>
+                        </div>
                         <canvas id="memberTrendChart"></canvas>
                     </div>
                 </div>
@@ -243,14 +269,26 @@
                 <div class="matrix-insights-grid">
                     <div class="matrix-chart-panel">
                         <p class="matrix-empty" data-matrix-message>Loading matrix...</p>
-                        <div class="trend-subtag trend-subtag--chart">Done tasks by estimate size</div>
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Done tasks by estimate size</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Done tasks by estimate size" aria-expanded="false" aria-describedby="info-sp-estimate-size" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-sp-estimate-size"><strong>What it shows</strong>For each member, a stacked bar with the number of Done tasks of each size: XS = 1 point, S = 2, M = 3, L = 5, XL = 8.<strong>Goal</strong>Check whether each person work is made of small or large tasks and whether the estimates are healthy. Many XL tasks suggest work that should be split into smaller pieces.</span>
+                            </span>
+                        </div>
                         <div class="matrix-stacked-chart">
                             <canvas id="storypointStackedChart"></canvas>
                         </div>
                     </div>
                     <div class="matrix-chart-panel">
                         <div class="chart-head">
-                            <div class="trend-subtag trend-subtag--chart">Tasks vs Avg SP / Task</div>
+                            <div class="chart-title-row">
+                                <div class="trend-subtag trend-subtag--chart">Tasks vs Avg SP / Task</div>
+                                <span class="info-tip">
+                                    <button type="button" class="info-tip__btn" aria-label="About this chart: Tasks vs average story points per task" aria-expanded="false" aria-describedby="info-sp-bubble" data-info-tip>i</button>
+                                    <span class="info-tip__panel" role="tooltip" id="info-sp-bubble"><strong>What it shows</strong>Each bubble is a member: X = number of Done tasks, Y = average story points per task, bubble size = total story points. The faded bubbles are the same members in the previous 3 sprints (toggle with "Previous sprints").<strong>Goal</strong>Compare throughput against task size: many small tasks or few large ones. Spot how each member working style changes between sprints and whether the workload is balanced.</span>
+                                </span>
+                            </div>
                             <button type="button" class="history-toggle" id="bubbleHistoryToggle" aria-pressed="true" title="Show or hide the 3 previous sprints">
                                 <span class="history-toggle__dot" aria-hidden="true"></span>
                                 Previous sprints
@@ -263,7 +301,109 @@
                 </div>
             </div>
         </section>
-        
+
+        </div>
+
+        <div class="report-tab-panel" id="tab-bugs" role="tabpanel" aria-labelledby="tab-btn-bugs" data-report-panel="bugs" hidden>
+        <section class="trend-section" id="bugs-section" aria-labelledby="bugs-title">
+            <div class="trend-card">
+                <div class="trend-card-header">
+                    <div class="trend-header-text">
+                        <h3 class="trend-main-title" id="bugs-title">Bugs</h3>
+                        <p class="workload-desc" data-bugs-subtitle>Quality and cost of bugs in the selected sprint.</p>
+                    </div>
+                    <div class="bug-cost-input">
+                        <label for="bugCostPerPoint">Cost per story point</label>
+                        <input type="number" id="bugCostPerPoint" min="0" step="any" placeholder="optional" inputmode="decimal">
+                    </div>
+                </div>
+
+                <p class="matrix-empty" data-bugs-message>Loading bugs...</p>
+                <div class="bug-kpis" data-bug-kpis></div>
+
+                <div class="matrix-insights-grid">
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Bugs per sprint (open vs closed) + % of issues</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Bugs per sprint (open vs closed) + % of issues" aria-expanded="false" aria-describedby="info-bugs-per-sprint" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-per-sprint"><strong>What it shows</strong>Stacked bars show how many bugs each sprint had: red = still open, green = closed (Done or Ready for Deployment). The yellow line is bugs as a % of all issues in that sprint.<strong>Goal</strong>See whether quality is improving or getting worse over time, and whether the bug backlog is actually being emptied. A rising line means a growing share of the work is fixing instead of building.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsPerSprintChart"></canvas></div>
+                    </div>
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Capacity spent on bugs (% of sprint story points)</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Capacity spent on bugs (% of sprint story points)" aria-expanded="false" aria-describedby="info-bugs-capacity" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-capacity"><strong>What it shows</strong>Blue bars are the story points assigned to bugs in each sprint; the yellow line is that amount as a % of all story points in the sprint. Bugs with no estimate count as 0.<strong>Goal</strong>Measure the "quality tax": how much of the team capacity went to fixing instead of delivering new value. If you fill in the cost per story point, the tooltip also shows the estimated cost of the bugs.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsCapacityChart"></canvas></div>
+                    </div>
+                </div>
+
+                <div class="matrix-insights-grid">
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Carry-over: bugs by sprints lived (last sprints)</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Carry-over: bugs by sprints lived (last sprints)" aria-expanded="false" aria-describedby="info-bugs-carryover" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-carryover"><strong>What it shows</strong>Each bar splits the sprint bugs by how many sprints they have appeared in: 1 (new), 2, or 3 or more.<strong>Goal</strong>Spot bugs that linger. Every extra sprint adds re-planning, lost context and rework, so many bugs in "3+ sprints" means they are not being prioritised or closed.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsCarryoverChart"></canvas></div>
+                    </div>
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Current sprint: bugs by member</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Current sprint: bugs by member" aria-expanded="false" aria-describedby="info-bugs-member" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-member"><strong>What it shows</strong>Open (red) and closed (green) bugs per assignee in the selected sprint, including unassigned ones.<strong>Goal</strong>See how the corrective load is distributed and detect overload or knowledge concentrated in one person. It is a workload view, not a ranking of people.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsByMemberChart"></canvas></div>
+                    </div>
+                </div>
+
+                <div class="matrix-insights-grid">
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Current sprint: bugs by area (labels)</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Current sprint: bugs by area (labels)" aria-expanded="false" aria-describedby="info-bugs-label" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-label"><strong>What it shows</strong>Top 8 Jira labels among the sprint bugs (the generic "bug" label is excluded), split into open and closed. Bugs with several labels count once per label.<strong>Goal</strong>Find where bugs concentrate (product, platform, layer) to decide where to invest in tests, refactoring or root-cause analysis.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsByLabelChart"></canvas></div>
+                    </div>
+                    <div class="matrix-chart-panel">
+                        <div class="chart-title-row">
+                            <div class="trend-subtag trend-subtag--chart">Current sprint: bugs by priority</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Current sprint: bugs by priority" aria-expanded="false" aria-describedby="info-bugs-priority" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-priority"><strong>What it shows</strong>Open and closed bugs for each Jira priority, from Highest to Lowest.<strong>Goal</strong>Check that the most severe bugs are closed first and that priority is really being used. If almost everything is "Medium", priority is not helping to decide what to fix.</span>
+                            </span>
+                        </div>
+                        <div class="matrix-stacked-chart"><canvas id="bugsByPriorityChart"></canvas></div>
+                    </div>
+                </div>
+
+                <div class="chart-title-row bug-table-title">
+                            <div class="trend-subtag trend-subtag--chart">Open bugs · oldest first</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Open bugs · oldest first" aria-expanded="false" aria-describedby="info-bugs-table" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-bugs-table"><strong>What it shows</strong>Every bug of the selected sprint that is not Done or Ready for Deployment, sorted by age (days since created). Also shows story points, sprints lived and hours logged.<strong>Goal</strong>A ready-made work list: what to attack first. Age and sprints lived show how much cost each bug has already accumulated.</span>
+                            </span>
+                        </div>
+                <div class="matrix-table-wrap">
+                    <table class="matrix-table bug-table" id="bugs-open-table"></table>
+                </div>
+            </div>
+        </section>
+        </div>
+
         <!-- <section class="status-section">
             <div class="status-card">
                 <div class="status-card-header">

@@ -1278,6 +1278,7 @@ async function loadSprintTrends() {
             renderSprintSummaries(sprints, filteredTeam);
             loadSprint3SummaryChart(sprintMeta, filteredTeam);
             loadCsvStatusSummaryForAllSprints(sprintMeta, filteredTeam);
+            loadBugsSection(optionsSource, idx, filteredTeam);
             await updateMemberVelocityForSprint(sprint, metaEntry, filteredTeam);
             if (metaEntry?.csvFile) {
                 const csvPath = `./data/${metaEntry.csvFile}`;
@@ -2947,6 +2948,487 @@ async function loadCsvStoryPointMatrixForSprint(csvPathOverride, teamMembers = [
     }
 }
 
+// ===== Bugs section =====
+const BUGS_SPRINT_WINDOW = 12;
+const bugCostStorageKey = 'jiraReport.bugCostPerPoint';
+const bugColors = { open: '#ff7a6b', closed: '#1fce88', pct: '#f5d469', points: '#4b8cff', n1: '#6ec5ff', n2: '#f5d469', n3: '#ff7a6b' };
+const bugPriorityOrder = ['Highest', 'High', 'Medium', 'Low', 'Lowest'];
+const bugCharts = {};
+let bugsState = null;
+let bugsRequestId = 0;
+
+function getBugCostPerPoint() {
+    const value = Number(document.getElementById('bugCostPerPoint')?.value);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function formatBugNumber(value, digits = 0) {
+    return Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+}
+
+function analyzeBugsFromRows(rows = [], selectedNames = null) {
+    if (!rows.length) return null;
+    const headerLower = rows[0].map(cell => String(cell || '').trim().toLowerCase());
+    const idx = name => headerLower.findIndex(cell => cell === name);
+    const typeIdx = idx('issue type');
+    const statusIdx = idx('status');
+    const pointsIdx = headerLower.findIndex(cell => cell.includes('story point'));
+    if (typeIdx < 0 || statusIdx < 0) return null;
+    const keyIdx = idx('issue key');
+    const summaryIdx = idx('summary');
+    const assigneeIdx = idx('assignee');
+    const priorityIdx = idx('priority');
+    const timeIdx = idx('time spent');
+    const createdIdx = idx('created');
+    const labelIdxs = headerLower.map((cell, i) => (cell === 'labels' ? i : -1)).filter(i => i >= 0);
+    const sprintIdxs = headerLower.map((cell, i) => (cell === 'sprint' ? i : -1)).filter(i => i >= 0);
+
+    const dataRows = rows.slice(1);
+    const csvAssignees = assigneeIdx >= 0
+        ? Array.from(new Set(dataRows.map(r => String(r[assigneeIdx] || '').trim()).filter(Boolean)))
+        : [];
+    const aliasMap = buildAssigneeAliasMap(getActiveMembers(teamCache), csvAssignees);
+    const today = new Date();
+    const toNumber = value => Number(String(value || '').replace(',', '.')) || 0;
+
+    let issues = 0;
+    let issuePoints = 0;
+    const bugs = [];
+    const all = [];
+    dataRows.forEach(row => {
+        const rawAssignee = assigneeIdx >= 0 ? String(row[assigneeIdx] || '').trim() : '';
+        const assignee = rawAssignee ? (aliasMap.get(rawAssignee) || rawAssignee) : 'Unassigned';
+        if (selectedNames && !selectedNames.has(assignee)) return;
+
+        const points = pointsIdx >= 0 ? toNumber(row[pointsIdx]) : 0;
+        const status = String(row[statusIdx] || '').trim();
+        const sprintsLived = Math.max(1, sprintIdxs.filter(i => String(row[i] || '').trim()).length);
+        issues += 1;
+        issuePoints += points;
+        all.push({ status, points, sprintsLived, done: isCompletedStatus(status) });
+        if (String(row[typeIdx] || '').trim().toLowerCase() !== 'bug') return;
+
+        const createdKey = createdIdx >= 0 ? parseCsvDate(row[createdIdx]) : null;
+        const ageDays = createdKey ? Math.max(0, Math.floor((today - new Date(createdKey)) / 86400000)) : null;
+        const labels = Array.from(new Set(
+            labelIdxs.map(i => String(row[i] || '').trim()).filter(l => l && l.toLowerCase() !== 'bug')
+        ));
+        bugs.push({
+            key: keyIdx >= 0 ? String(row[keyIdx] || '').trim() : '',
+            summary: summaryIdx >= 0 ? String(row[summaryIdx] || '').trim() : '',
+            assignee,
+            status,
+            priority: priorityIdx >= 0 ? (String(row[priorityIdx] || '').trim() || 'None') : 'None',
+            points,
+            estimated: points > 0,
+            seconds: timeIdx >= 0 ? toNumber(row[timeIdx]) : 0,
+            ageDays,
+            labels,
+            sprintsLived,
+            done: isCompletedStatus(status)
+        });
+    });
+
+    return { issues, issuePoints, bugs, all };
+}
+
+function summarizeBugs(analysis) {
+    const bugs = analysis?.bugs || [];
+    const open = bugs.filter(b => !b.done);
+    const ages = open.map(b => b.ageDays).filter(a => a != null);
+    const bugPoints = bugs.reduce((sum, b) => sum + b.points, 0);
+    return {
+        total: bugs.length,
+        open: open.length,
+        closed: bugs.length - open.length,
+        issues: analysis?.issues || 0,
+        issuePoints: analysis?.issuePoints || 0,
+        bugPoints,
+        unestimated: bugs.filter(b => !b.estimated).length,
+        carried: bugs.filter(b => b.sprintsLived > 1).length,
+        carriedOpen: open.filter(b => b.sprintsLived > 1).length,
+        buckets: [
+            bugs.filter(b => b.sprintsLived === 1).length,
+            bugs.filter(b => b.sprintsLived === 2).length,
+            bugs.filter(b => b.sprintsLived >= 3).length
+        ],
+        avgAge: ages.length ? ages.reduce((a, b) => a + b, 0) / ages.length : 0,
+        oldestAge: ages.length ? Math.max(...ages) : 0,
+        seconds: bugs.reduce((sum, b) => sum + b.seconds, 0),
+        withTime: bugs.filter(b => b.seconds > 0).length
+    };
+}
+
+function summarizeSprintPoints(analysis) {
+    const all = analysis?.all || [];
+    const sum = list => list.reduce((acc, item) => acc + item.points, 0);
+    const key = item => normalizeStatusKey(item.status);
+    const done = all.filter(i => i.done);
+    const blocked = all.filter(i => key(i).includes('block'));
+    const carried = all.filter(i => i.sprintsLived > 1);
+    return {
+        issues: all.length,
+        committed: sum(all),
+        unestimated: all.filter(i => i.points <= 0).length,
+        donePoints: sum(done),
+        doneIssues: done.length,
+        openPoints: sum(all.filter(i => !i.done)),
+        blockedPoints: sum(blocked),
+        blockedIssues: blocked.length,
+        carriedPoints: sum(carried),
+        carriedIssues: carried.length
+    };
+}
+
+function getBusinessDaysLeft(period = '') {
+    const match = String(period).match(/(\d{4}-\d{2}-\d{2})\s*(?:to|-|–)\s*(\d{4}-\d{2}-\d{2})/);
+    if (!match) return null;
+    const end = new Date(`${match[2]}T23:59:59`);
+    const cursor = new Date();
+    cursor.setHours(0, 0, 0, 0);
+    if (cursor > end) return 0;
+    let days = 0;
+    while (cursor <= end) {
+        const dow = cursor.getDay();
+        if (dow !== 0 && dow !== 6) days += 1;
+        cursor.setDate(cursor.getDate() + 1);
+    }
+    return days;
+}
+
+function renderStoryPointKpis(current, previousDone = [], period = '') {
+    const container = document.querySelector('[data-sp-kpis]');
+    if (!container) return;
+    if (!current) {
+        container.innerHTML = '';
+        return;
+    }
+    const pctDone = current.committed ? (current.donePoints / current.committed) * 100 : 0;
+    const pctCarried = current.committed ? (current.carriedPoints / current.committed) * 100 : 0;
+    const prev = previousDone.filter(v => v > 0);
+    const prevAvg = prev.length ? prev.reduce((a, b) => a + b, 0) / prev.length : 0;
+    const delta = prevAvg ? ((current.donePoints - prevAvg) / prevAvg) * 100 : null;
+    const daysLeft = getBusinessDaysLeft(period);
+
+    const tiles = [
+        { label: 'Committed SP', value: formatBugNumber(current.committed, 1), note: `${current.issues} issues${current.unestimated ? ` · ${current.unestimated} unestimated` : ''}`, tip: 'Total story points of every issue in the sprint, whatever its status.' },
+        { label: 'Completed SP', value: formatBugNumber(current.donePoints, 1), note: `${formatBugNumber(pctDone, 1)}% of committed · ${current.doneIssues} issues`, tip: 'Story points in Done + Ready for Deployment.' },
+        { label: 'Remaining SP', value: formatBugNumber(current.openPoints, 1), note: `${formatBugNumber(100 - pctDone, 1)}% of committed`, tip: 'Story points not yet Done or Ready for Deployment.' },
+        { label: 'Blocked SP', value: formatBugNumber(current.blockedPoints, 1), note: `${current.blockedIssues} blocked issues`, alert: current.blockedPoints > 0, tip: 'Story points of issues in a Blocked status.' },
+        { label: 'Vs recent average', value: delta == null ? '—' : `${delta >= 0 ? '+' : ''}${formatBugNumber(delta, 0)}%`, note: prev.length ? `avg of last ${prev.length} sprints: ${formatBugNumber(prevAvg, 0)} SP` : 'no previous sprints', alert: delta != null && delta < -15, tip: 'Completed story points compared with the average completed in the previous sprints (up to 5).' },
+        { label: 'Carried over SP', value: formatBugNumber(current.carriedPoints, 1), note: `${current.carriedIssues} issues · ${formatBugNumber(pctCarried, 1)}% of committed`, alert: pctCarried > 25, tip: 'Story points of issues that already appeared in an earlier sprint.' }
+    ];
+    if (daysLeft != null) {
+        const pace = daysLeft > 0 ? current.openPoints / daysLeft : null;
+        tiles.push({
+            label: 'Working days left',
+            value: `${daysLeft}d`,
+            note: daysLeft === 0 ? 'sprint ended' : `needs ${formatBugNumber(pace, 1)} SP/day to finish`,
+            tip: 'Weekdays left until the sprint end date (today included) and the daily pace needed to finish the remaining story points.'
+        });
+    }
+    container.innerHTML = tiles.map(t => `
+        <div class="bug-kpi${t.alert ? ' bug-kpi--alert' : ''}" title="${escHtml(t.tip)}">
+            <div class="bug-kpi__label">${escHtml(t.label)}</div>
+            <div class="bug-kpi__value">${escHtml(String(t.value))}</div>
+            <div class="bug-kpi__note">${escHtml(t.note)}</div>
+        </div>`).join('');
+}
+
+function renderBugChart(key, canvasId, config) {
+    if (bugCharts[key]) {
+        bugCharts[key].destroy();
+        delete bugCharts[key];
+    }
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || typeof Chart === 'undefined' || !config) return;
+    bugCharts[key] = new Chart(canvas, config);
+}
+
+function bugAxis(extra = {}) {
+    return {
+        ticks: { color: '#9e9e9e', precision: 0, font: { family: 'Roboto Condensed', size: 11, weight: 'bold' } },
+        grid: { color: 'rgba(255,255,255,0.08)' },
+        ...extra
+    };
+}
+
+function bugAxisTitle(text) {
+    return { display: true, text, color: '#c9a85c', font: { family: 'Roboto Condensed', size: 12, weight: 'bold' } };
+}
+
+function bugChartOptions({ indexAxis = 'x', stacked = true, scales = {}, tooltipCallbacks = {} } = {}) {
+    return {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+            legend: { labels: { color: '#d7d7d7', font: { family: 'Roboto Condensed', size: 12, weight: 'bold' } } },
+            tooltip: {
+                backgroundColor: 'rgba(26, 26, 26, 0.95)',
+                borderColor: '#c9a85c',
+                borderWidth: 1,
+                titleColor: '#c9a85c',
+                bodyColor: '#ffffff',
+                callbacks: tooltipCallbacks
+            }
+        },
+        scales: {
+            x: bugAxis({ stacked }),
+            y: bugAxis({ stacked, beginAtZero: true }),
+            ...scales
+        }
+    };
+}
+
+function countBy(bugs, getKeys) {
+    const map = new Map();
+    bugs.forEach(bug => {
+        getKeys(bug).forEach(name => {
+            if (!map.has(name)) map.set(name, { open: 0, closed: 0 });
+            map.get(name)[bug.done ? 'closed' : 'open'] += 1;
+        });
+    });
+    return map;
+}
+
+function renderBugBreakdownChart(key, canvasId, entries, { horizontal = false } = {}) {
+    if (!entries.length) {
+        renderBugChart(key, canvasId, null);
+        return;
+    }
+    renderBugChart(key, canvasId, {
+        type: 'bar',
+        data: {
+            labels: entries.map(([name]) => name),
+            datasets: [
+                { label: 'Open', data: entries.map(([, v]) => v.open), backgroundColor: bugColors.open + 'cc', borderColor: bugColors.open, borderWidth: 1.2, stack: 'bugs' },
+                { label: 'Closed', data: entries.map(([, v]) => v.closed), backgroundColor: bugColors.closed + 'cc', borderColor: bugColors.closed, borderWidth: 1.2, stack: 'bugs' }
+            ]
+        },
+        options: bugChartOptions({
+            indexAxis: horizontal ? 'y' : 'x',
+            scales: horizontal
+                ? { x: bugAxis({ stacked: true, beginAtZero: true, title: bugAxisTitle('Bugs') }), y: bugAxis({ stacked: true }) }
+                : { y: bugAxis({ stacked: true, beginAtZero: true, title: bugAxisTitle('Bugs') }) }
+        })
+    });
+}
+
+function renderBugKpis(current, costPerPoint) {
+    const container = document.querySelector('[data-bug-kpis]');
+    if (!container) return;
+    if (!current) {
+        container.innerHTML = '';
+        return;
+    }
+    const pctIssues = current.issues ? (current.total / current.issues) * 100 : 0;
+    const pctPoints = current.issuePoints ? (current.bugPoints / current.issuePoints) * 100 : 0;
+    const tiles = [
+        { label: 'Bugs', value: current.total, note: `${formatBugNumber(pctIssues, 1)}% of ${current.issues} issues` },
+        { label: 'Open', value: current.open, note: `${current.closed} closed / ready`, alert: current.open > 0 },
+        { label: 'Bug story points', value: formatBugNumber(current.bugPoints, 1), note: `${formatBugNumber(pctPoints, 1)}% of sprint points${current.unestimated ? ` · ${current.unestimated} unestimated` : ''}` },
+        { label: 'Carried over', value: current.carried, note: `${current.carriedOpen} still open`, alert: current.carriedOpen > 0 },
+        { label: 'Avg age (open)', value: `${formatBugNumber(current.avgAge, 0)}d`, note: current.open ? `oldest ${current.oldestAge}d` : 'no open bugs' },
+        { label: 'Hours logged', value: formatBugNumber(current.seconds / 3600, 1), note: `${current.withTime} of ${current.total} bugs have Time Spent` }
+    ];
+    if (costPerPoint > 0) {
+        tiles.push({ label: 'Est. cost', value: formatBugNumber(current.bugPoints * costPerPoint, 0), note: `${formatBugNumber(current.bugPoints, 1)} pts × ${formatBugNumber(costPerPoint, 2)}` });
+    }
+    container.innerHTML = tiles.map(t => `
+        <div class="bug-kpi${t.alert ? ' bug-kpi--alert' : ''}">
+            <div class="bug-kpi__label">${escHtml(t.label)}</div>
+            <div class="bug-kpi__value">${escHtml(String(t.value))}</div>
+            <div class="bug-kpi__note">${escHtml(t.note)}</div>
+        </div>`).join('');
+}
+
+function renderBugOpenTable(bugs = []) {
+    const table = document.getElementById('bugs-open-table');
+    if (!table) return;
+    const open = bugs.filter(b => !b.done)
+        .sort((a, b) => (b.ageDays ?? -1) - (a.ageDays ?? -1));
+    if (!open.length) {
+        table.innerHTML = '<tbody><tr><td>No open bugs in this sprint.</td></tr></tbody>';
+        return;
+    }
+    const head = ['Key', 'Summary', 'Assignee', 'Priority', 'Status', 'SP', 'Age (d)', 'Sprints', 'Hours'];
+    const body = open.map(b => `<tr>
+        <td>${escHtml(b.key)}</td>
+        <td class="bug-summary">${escHtml(b.summary)}</td>
+        <td>${escHtml(b.assignee)}</td>
+        <td>${escHtml(b.priority)}</td>
+        <td>${escHtml(b.status)}</td>
+        <td>${b.estimated ? formatBugNumber(b.points, 1) : '—'}</td>
+        <td>${b.ageDays == null ? '—' : b.ageDays}</td>
+        <td>${b.sprintsLived}</td>
+        <td>${b.seconds ? formatBugNumber(b.seconds / 3600, 1) : '—'}</td>
+    </tr>`).join('');
+    table.innerHTML = `<thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
+}
+
+function renderBugsFromState() {
+    if (!bugsState) return;
+    const { series, current } = bugsState;
+    const costPerPoint = getBugCostPerPoint();
+    const labels = series.map(s => s.name);
+
+    renderBugKpis(current.summary, costPerPoint);
+    renderBugOpenTable(current.bugs);
+
+    // 1. Bugs per sprint (open vs closed) + % of issues
+    renderBugChart('perSprint', 'bugsPerSprintChart', {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [
+                { type: 'bar', label: 'Open', data: series.map(s => s.open), backgroundColor: bugColors.open + 'cc', borderColor: bugColors.open, borderWidth: 1.2, stack: 'bugs', yAxisID: 'y' },
+                { type: 'bar', label: 'Closed', data: series.map(s => s.closed), backgroundColor: bugColors.closed + 'cc', borderColor: bugColors.closed, borderWidth: 1.2, stack: 'bugs', yAxisID: 'y' },
+                { type: 'line', label: '% of issues', data: series.map(s => (s.issues ? +((s.total / s.issues) * 100).toFixed(1) : 0)), borderColor: bugColors.pct, backgroundColor: bugColors.pct, borderWidth: 2.2, tension: 0.3, pointRadius: 4, yAxisID: 'y1' }
+            ]
+        },
+        options: bugChartOptions({
+            scales: {
+                y: bugAxis({ stacked: true, beginAtZero: true, title: bugAxisTitle('Bugs') }),
+                y1: bugAxis({ position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: bugAxisTitle('% of issues') })
+            }
+        })
+    });
+
+    // 2. Capacity spent on bugs
+    renderBugChart('capacity', 'bugsCapacityChart', {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [
+                { type: 'bar', label: 'Bug story points', data: series.map(s => s.bugPoints), backgroundColor: bugColors.points + 'cc', borderColor: bugColors.points, borderWidth: 1.2, yAxisID: 'y' },
+                { type: 'line', label: '% of sprint points', data: series.map(s => (s.issuePoints ? +((s.bugPoints / s.issuePoints) * 100).toFixed(1) : 0)), borderColor: bugColors.pct, backgroundColor: bugColors.pct, borderWidth: 2.2, tension: 0.3, pointRadius: 4, yAxisID: 'y1' }
+            ]
+        },
+        options: bugChartOptions({
+            stacked: false,
+            scales: {
+                y: bugAxis({ beginAtZero: true, title: bugAxisTitle('Story points') }),
+                y1: bugAxis({ position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: bugAxisTitle('% of sprint points') })
+            },
+            tooltipCallbacks: {
+                afterBody: items => {
+                    if (!costPerPoint || !items.length) return '';
+                    const s = series[items[0].dataIndex];
+                    return `Est. cost: ${formatBugNumber(s.bugPoints * costPerPoint, 0)}`;
+                }
+            }
+        })
+    });
+
+    // 3. Carry-over
+    renderBugChart('carryover', 'bugsCarryoverChart', {
+        type: 'bar',
+        data: {
+            labels,
+            datasets: [
+                { label: '1 sprint (new)', data: series.map(s => s.buckets[0]), backgroundColor: bugColors.n1 + 'cc', borderColor: bugColors.n1, borderWidth: 1.2, stack: 'c' },
+                { label: '2 sprints', data: series.map(s => s.buckets[1]), backgroundColor: bugColors.n2 + 'cc', borderColor: bugColors.n2, borderWidth: 1.2, stack: 'c' },
+                { label: '3+ sprints', data: series.map(s => s.buckets[2]), backgroundColor: bugColors.n3 + 'cc', borderColor: bugColors.n3, borderWidth: 1.2, stack: 'c' }
+            ]
+        },
+        options: bugChartOptions({ scales: { y: bugAxis({ stacked: true, beginAtZero: true, title: bugAxisTitle('Bugs') }) } })
+    });
+
+    // 4-6. Current sprint breakdowns
+    const byMember = Array.from(countBy(current.bugs, b => [b.assignee]).entries())
+        .sort((a, b) => (b[1].open + b[1].closed) - (a[1].open + a[1].closed));
+    renderBugBreakdownChart('byMember', 'bugsByMemberChart', byMember);
+
+    const byLabel = Array.from(countBy(current.bugs, b => (b.labels.length ? b.labels : ['(no label)'])).entries())
+        .sort((a, b) => (b[1].open + b[1].closed) - (a[1].open + a[1].closed))
+        .slice(0, 8);
+    renderBugBreakdownChart('byLabel', 'bugsByLabelChart', byLabel, { horizontal: true });
+
+    const priorityMap = countBy(current.bugs, b => [b.priority]);
+    const byPriority = bugPriorityOrder.filter(p => priorityMap.has(p)).map(p => [p, priorityMap.get(p)])
+        .concat(Array.from(priorityMap.entries()).filter(([p]) => !bugPriorityOrder.includes(p)));
+    renderBugBreakdownChart('byPriority', 'bugsByPriorityChart', byPriority);
+}
+
+async function loadBugsSection(sprintMeta = [], idx = 0, teamMembers = []) {
+    const section = document.getElementById('bugs-section');
+    if (!section) return;
+    const messageEl = section.querySelector('[data-bugs-message]');
+    const subtitleEl = section.querySelector('[data-bugs-subtitle]');
+    const requestId = ++bugsRequestId;
+    const setMessage = text => {
+        if (!messageEl) return;
+        messageEl.style.display = text ? 'block' : 'none';
+        messageEl.textContent = text || '';
+    };
+    const clearAll = text => {
+        bugsState = null;
+        renderStoryPointKpis(null);
+        renderBugKpis(null, 0);
+        renderBugOpenTable([]);
+        Object.keys(bugCharts).forEach(k => { bugCharts[k].destroy(); delete bugCharts[k]; });
+        setMessage(text);
+    };
+
+    const currentMeta = sprintMeta[idx];
+    if (!currentMeta?.csvFile) return clearAll('No CSV export configured for this sprint.');
+    if (hasNoSelectedMembers(teamMembers)) return clearAll('No members selected.');
+
+    setMessage('Loading bugs...');
+    // Only filter by member when the filter is narrower than "all active members".
+    const filterActive = teamMembers.length < getActiveMembers(teamCache).length;
+    const selectedNames = filterActive ? new Set(teamMembers.map(m => m?.name).filter(Boolean)) : null;
+
+    const windowEntries = sprintMeta.slice(0, idx + 1).filter(e => e?.csvFile).slice(-BUGS_SPRINT_WINDOW);
+    const results = await Promise.all(windowEntries.map(async entry => {
+        try {
+            const rows = await loadCsvRows(`./data/${entry.csvFile}`);
+            const analysis = analyzeBugsFromRows(rows, selectedNames);
+            return analysis ? { name: String(entry.name || '').trim(), analysis } : null;
+        } catch (error) {
+            console.warn('Unable to load CSV for bugs:', entry.csvFile, error);
+            return null;
+        }
+    }));
+    if (requestId !== bugsRequestId) return;
+
+    const valid = results.filter(Boolean);
+    const currentResult = valid.find(r => r.name === String(currentMeta.name || '').trim());
+    if (!currentResult) return clearAll('Unable to read bugs from this sprint CSV.');
+
+    const series = valid.map(r => ({ name: r.name, ...summarizeBugs(r.analysis) }));
+    const currentSummary = summarizeBugs(currentResult.analysis);
+    bugsState = { series, current: { summary: currentSummary, bugs: currentResult.analysis.bugs } };
+
+    // Story Points tab summary strip (same CSV data, previous sprints give the velocity baseline).
+    const currentPos = valid.indexOf(currentResult);
+    const previousDone = valid.slice(Math.max(0, currentPos - 5), currentPos)
+        .map(r => summarizeSprintPoints(r.analysis).donePoints);
+    renderStoryPointKpis(summarizeSprintPoints(currentResult.analysis), previousDone, currentMeta.period);
+
+    if (subtitleEl) {
+        subtitleEl.textContent = `${currentResult.name} · quality and cost of bugs. Closed = Done + Ready for Deployment.`;
+    }
+    setMessage(currentSummary.total ? '' : 'No bugs in this sprint.');
+    renderBugsFromState();
+}
+
+function initBugCostInput() {
+    const input = document.getElementById('bugCostPerPoint');
+    if (!input || input.dataset.bound) return;
+    try {
+        const saved = localStorage.getItem(bugCostStorageKey);
+        if (saved) input.value = saved;
+    } catch (error) { /* storage unavailable */ }
+    input.addEventListener('input', () => {
+        try { localStorage.setItem(bugCostStorageKey, input.value); } catch (error) { /* ignore */ }
+        renderBugsFromState();
+    });
+    input.dataset.bound = 'true';
+}
+
 function updateMetricsForSprint(sprint) {
     const completedEl = document.querySelector('[data-metric="completed"]');
     const updatedEl = document.querySelector('[data-metric="updated"]');
@@ -4125,4 +4607,73 @@ function renderMemberChart(canvas, labels, datasets) {
     });
     window.addEventListener('scroll', hide, { passive: true });
     window.addEventListener('resize', hide);
+})();
+
+// ===== Report tabs (Story Points / Bugs) =====
+function activateReportTab(name, { focus = false } = {}) {
+    const tabs = Array.from(document.querySelectorAll('[data-report-tab]'));
+    const panels = Array.from(document.querySelectorAll('[data-report-panel]'));
+    if (!tabs.some(tab => tab.dataset.reportTab === name)) return;
+
+    tabs.forEach(tab => {
+        const active = tab.dataset.reportTab === name;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+        if (active && focus) tab.focus();
+    });
+    panels.forEach(panel => {
+        panel.hidden = panel.dataset.reportPanel !== name;
+    });
+
+    // Charts built while their panel was hidden have no size: resize the ones now visible.
+    const activePanel = panels.find(panel => panel.dataset.reportPanel === name);
+    activePanel?.querySelectorAll('canvas').forEach(canvas => {
+        if (typeof Chart !== 'undefined') Chart.getChart(canvas)?.resize();
+    });
+    const track = document.getElementById('sprintTrendScrollTrack');
+    if (name === 'story-points' && track && track.scrollLeft === 0 && track.scrollWidth > track.clientWidth) {
+        track.scrollLeft = track.scrollWidth;
+        updateSprintTrendScrollButtons();
+    }
+}
+
+(function initReportTabs() {
+    const tabs = Array.from(document.querySelectorAll('[data-report-tab]'));
+    if (!tabs.length) return;
+    tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => activateReportTab(tab.dataset.reportTab));
+        tab.addEventListener('keydown', event => {
+            const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            activateReportTab(tabs[(i + step + tabs.length) % tabs.length].dataset.reportTab, { focus: true });
+        });
+    });
+})();
+
+// ===== Info tooltips (i): click toggles (touch), Escape / outside click closes =====
+(function initInfoTips() {
+    const closeAll = except => {
+        document.querySelectorAll('.info-tip.is-open').forEach(tip => {
+            if (tip === except) return;
+            tip.classList.remove('is-open');
+            tip.querySelector('[data-info-tip]')?.setAttribute('aria-expanded', 'false');
+        });
+    };
+    document.addEventListener('click', event => {
+        const btn = event.target instanceof Element ? event.target.closest('[data-info-tip]') : null;
+        if (!btn) {
+            closeAll(null);
+            return;
+        }
+        const tip = btn.closest('.info-tip');
+        const open = !tip.classList.contains('is-open');
+        closeAll(tip);
+        tip.classList.toggle('is-open', open);
+        btn.setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeAll(null);
+    });
 })();
