@@ -51,6 +51,19 @@ const getActiveMembers = (members = []) => (members || []).filter(isActiveMember
 let selectedMemberNames = new Set();
 let isMemberFilterInitialized = false;
 const normalizeStatusKey = (status = '') => String(status || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// Jira renamed some workflow statuses (e.g. "Done" -> "Done / Close", "In Review" -> "IN REVIEW / QA").
+// Map them back to the canonical names the charts use.
+const statusAliasMap = new Map([
+    ['done / close', 'Done'],
+    ['done/close', 'Done'],
+    ['closed', 'Done'],
+    ['in review / qa', 'In Review'],
+    ['in review/qa', 'In Review']
+]);
+const canonicalizeStatus = (status = '') => {
+    const raw = String(status || '').trim();
+    return statusAliasMap.get(normalizeStatusKey(raw)) || raw;
+};
 const isCompletedStatus = (status = '') => completedStatusKeys.has(normalizeStatusKey(status));
 let labelMapByAssigneeCurrent = new Map();
 let labelMapByAssigneeTotal = new Map();
@@ -1420,6 +1433,13 @@ async function loadCsvRows(csvPath) {
     if (!rows.length) {
         csvCache.set(csvPath, []);
         return [];
+    }
+
+    const statusColIndex = rows[0].findIndex(cell => String(cell || '').trim().toLowerCase() === 'status');
+    if (statusColIndex >= 0) {
+        for (let i = 1; i < rows.length; i += 1) {
+            if (rows[i][statusColIndex] != null) rows[i][statusColIndex] = canonicalizeStatus(rows[i][statusColIndex]);
+        }
     }
 
     const maxCols = Math.max(...rows.map(r => r.length));
