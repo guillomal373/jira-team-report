@@ -200,6 +200,7 @@
         <div class="report-tabs" role="tablist" aria-label="Report sections">
             <button type="button" class="report-tab is-active" role="tab" id="tab-btn-story-points" aria-selected="true" aria-controls="tab-story-points" data-report-tab="story-points">Story Points</button>
             <button type="button" class="report-tab" role="tab" id="tab-btn-bugs" aria-selected="false" aria-controls="tab-bugs" tabindex="-1" data-report-tab="bugs">Bugs</button>
+            <button type="button" class="report-tab" role="tab" id="tab-btn-blockers" aria-selected="false" aria-controls="tab-blockers" tabindex="-1" data-report-tab="blockers">Blockers</button>
         </div>
 
         <div class="report-tab-panel" id="tab-story-points" role="tabpanel" aria-labelledby="tab-btn-story-points" data-report-panel="story-points">
@@ -399,6 +400,34 @@
                         </div>
                 <div class="matrix-table-wrap">
                     <table class="matrix-table bug-table" id="bugs-open-table"></table>
+                </div>
+            </div>
+        </section>
+        </div>
+
+        <div class="report-tab-panel" id="tab-blockers" role="tabpanel" aria-labelledby="tab-btn-blockers" data-report-panel="blockers" hidden>
+        <section class="trend-section" id="blockers-section" aria-labelledby="blockers-title">
+            <div class="trend-card">
+                <div class="trend-card-header">
+                    <div class="trend-header-text">
+                        <h3 class="trend-main-title" id="blockers-title">Blockers</h3>
+                        <p class="workload-desc" data-blockers-subtitle>Every issue currently in a Blocked status, across all sprints.</p>
+                    </div>
+                </div>
+
+                <p class="matrix-empty" data-blockers-message>Loading blockers...</p>
+                <div class="blocker-summary" data-blocker-summary></div>
+                <div class="bug-kpis" data-blocker-kpis></div>
+
+                <div class="chart-title-row bug-table-title">
+                            <div class="trend-subtag trend-subtag--chart">Blocked issues · by priority, then oldest</div>
+                            <span class="info-tip">
+                                <button type="button" class="info-tip__btn" aria-label="About this chart: Blocked issues" aria-expanded="false" aria-describedby="info-blockers-table" data-info-tip>i</button>
+                                <span class="info-tip__panel" role="tooltip" id="info-blockers-table"><strong>What it shows</strong>Every issue whose latest status (looking at all sprint exports) is Blocked, sorted by priority and then by age (days since created). Also shows type, creation date, story points, sprints lived and the last sprint export where it appeared; ⚠ marks issues missing from the latest export, whose status may have changed since.<strong>Goal</strong>A ready-made list to bring to the unblocking conversation: what is stuck, who owns it and for how long.</span>
+                            </span>
+                        </div>
+                <div class="matrix-table-wrap">
+                    <table class="matrix-table bug-table" id="blockers-table"></table>
                 </div>
             </div>
         </section>

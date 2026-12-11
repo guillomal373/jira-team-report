@@ -1279,6 +1279,7 @@ async function loadSprintTrends() {
             loadSprint3SummaryChart(sprintMeta, filteredTeam);
             loadCsvStatusSummaryForAllSprints(sprintMeta, filteredTeam);
             loadBugsSection(optionsSource, idx, filteredTeam);
+            loadBlockersSection(optionsSource, filteredTeam);
             await updateMemberVelocityForSprint(sprint, metaEntry, filteredTeam);
             if (metaEntry?.csvFile) {
                 const csvPath = `./data/${metaEntry.csvFile}`;
@@ -2994,6 +2995,8 @@ function analyzeBugsFromRows(rows = [], selectedNames = null) {
     let issues = 0;
     let issuePoints = 0;
     const bugs = [];
+    const blockers = [];
+    const statusByKey = new Map();
     const all = [];
     dataRows.forEach(row => {
         const rawAssignee = assigneeIdx >= 0 ? String(row[assigneeIdx] || '').trim() : '';
@@ -3006,13 +3009,32 @@ function analyzeBugsFromRows(rows = [], selectedNames = null) {
         issues += 1;
         issuePoints += points;
         all.push({ status, points, sprintsLived, done: isCompletedStatus(status) });
-        if (String(row[typeIdx] || '').trim().toLowerCase() !== 'bug') return;
+        if (keyIdx >= 0 && row[keyIdx]) statusByKey.set(String(row[keyIdx]).trim(), status);
+        const isBug = String(row[typeIdx] || '').trim().toLowerCase() === 'bug';
+        const isBlocked = normalizeStatusKey(status).includes('block');
+        if (!isBug && !isBlocked) return;
 
         const createdKey = createdIdx >= 0 ? parseCsvDate(row[createdIdx]) : null;
         const ageDays = createdKey ? Math.max(0, Math.floor((today - new Date(createdKey)) / 86400000)) : null;
         const labels = Array.from(new Set(
             labelIdxs.map(i => String(row[i] || '').trim()).filter(l => l && l.toLowerCase() !== 'bug')
         ));
+        if (isBlocked) {
+            blockers.push({
+                key: keyIdx >= 0 ? String(row[keyIdx] || '').trim() : '',
+                type: String(row[typeIdx] || '').trim() || 'Issue',
+                summary: summaryIdx >= 0 ? String(row[summaryIdx] || '').trim() : '',
+                assignee,
+                status,
+                priority: priorityIdx >= 0 ? (String(row[priorityIdx] || '').trim() || 'None') : 'None',
+                points,
+                estimated: points > 0,
+                created: createdKey || '',
+                ageDays,
+                sprintsLived
+            });
+        }
+        if (!isBug) return;
         bugs.push({
             key: keyIdx >= 0 ? String(row[keyIdx] || '').trim() : '',
             summary: summaryIdx >= 0 ? String(row[summaryIdx] || '').trim() : '',
@@ -3029,7 +3051,7 @@ function analyzeBugsFromRows(rows = [], selectedNames = null) {
         });
     });
 
-    return { issues, issuePoints, bugs, all };
+    return { issues, issuePoints, bugs, blockers, statusByKey, all };
 }
 
 function summarizeBugs(analysis) {
@@ -3350,6 +3372,220 @@ function renderBugsFromState() {
     const byPriority = bugPriorityOrder.filter(p => priorityMap.has(p)).map(p => [p, priorityMap.get(p)])
         .concat(Array.from(priorityMap.entries()).filter(([p]) => !bugPriorityOrder.includes(p)));
     renderBugBreakdownChart('byPriority', 'bugsByPriorityChart', byPriority);
+}
+
+// ===== Blockers tab =====
+let blockersState = null;
+let blockersRequestId = 0;
+
+function summarizeBlockers(analysis) {
+    const list = analysis?.blockers || [];
+    const ages = list.map(b => b.ageDays).filter(a => a != null);
+    return {
+        total: list.length,
+        issues: analysis?.issues || 0,
+        points: list.reduce((sum, b) => sum + b.points, 0),
+        unestimated: list.filter(b => !b.estimated).length,
+        highPriority: list.filter(b => b.priority === 'Highest' || b.priority === 'High').length,
+        unassigned: list.filter(b => b.assignee === 'Unassigned').length,
+        carried: list.filter(b => b.sprintsLived > 1).length,
+        buckets: [
+            list.filter(b => b.sprintsLived === 1).length,
+            list.filter(b => b.sprintsLived === 2).length,
+            list.filter(b => b.sprintsLived >= 3).length
+        ],
+        avgAge: ages.length ? ages.reduce((a, b) => a + b, 0) / ages.length : 0,
+        oldestAge: ages.length ? Math.max(...ages) : 0
+    };
+}
+
+function renderBlockerKpis(current, stale = 0) {
+    const container = document.querySelector('[data-blocker-kpis]');
+    if (!container) return;
+    if (!current) {
+        container.innerHTML = '';
+        return;
+    }
+    const tiles = [
+        { label: 'Blocked issues', value: current.total, note: stale ? `${stale} not in the latest export` : 'latest status of each issue', alert: current.total > 0,
+            what: 'Number of issues whose most recent status, looking at every sprint export, is Blocked. Any issue type counts, not only bugs.',
+            goal: 'Know how much work is stuck right now. Issues marked with a warning sign in the table are missing from the latest export, so their status may have changed.' },
+        { label: 'Blocked SP', value: formatBugNumber(current.points, 1), note: current.unestimated ? `${current.unestimated} unestimated` : 'all estimated', alert: current.points > 0,
+            what: 'Sum of the story points of the blocked issues. Issues without an estimate count as 0.',
+            goal: 'Measure how much planned capacity is frozen. If many issues are unestimated, the real impact is larger than this number.' },
+        { label: 'High / Highest', value: current.highPriority, note: 'priority blocked issues', alert: current.highPriority > 0,
+            what: 'Blocked issues whose Jira priority is Highest or High.',
+            goal: 'Find the blockers that hurt the most; they should be the first ones to be escalated or unblocked.' },
+        { label: 'Lived 3+ sprints', value: current.buckets[2], note: `${current.carried} in more than 1 sprint`, alert: current.buckets[2] > 0,
+            what: 'Blocked issues that have appeared in three or more sprints. The note shows how many appeared in more than one.',
+            goal: 'Spot blockages that keep being carried from sprint to sprint without a solution.' },
+        { label: 'Avg age', value: `${formatBugNumber(current.avgAge, 0)}d`, note: current.total ? `oldest ${current.oldestAge}d` : 'no blocked issues',
+            what: 'Average days since the blocked issues were created in Jira, and the age of the oldest one. It counts from creation, not from the moment the issue became Blocked, which Jira does not export.',
+            goal: 'See how long this work has been around. A high average means old items are waiting; sort the table by Age to find them.' },
+        { label: 'Unassigned', value: current.unassigned, note: 'blocked with no owner', alert: current.unassigned > 0,
+            what: 'Blocked issues that have no assignee in Jira.',
+            goal: 'A blocked issue with no owner has nobody pushing to unblock it. Assign each one to someone.' }
+    ];
+    container.innerHTML = tiles.map((t, i) => `
+        <div class="bug-kpi${t.alert ? ' bug-kpi--alert' : ''}">
+            <div class="bug-kpi__label">${escHtml(t.label)}
+                <span class="info-tip">
+                    <button type="button" class="info-tip__btn" aria-label="About this number: ${escHtml(t.label)}" aria-expanded="false" aria-describedby="info-blk-kpi-${i}" data-info-tip>i</button>
+                    <span class="info-tip__panel" role="tooltip" id="info-blk-kpi-${i}"><strong>What it shows</strong>${escHtml(t.what)}<strong>Goal</strong>${escHtml(t.goal)}</span>
+                </span>
+            </div>
+            <div class="bug-kpi__value">${escHtml(String(t.value))}</div>
+            <div class="bug-kpi__note">${escHtml(t.note)}</div>
+        </div>`).join('');
+}
+
+function renderBlockerTable(blockers = []) {
+    const table = document.getElementById('blockers-table');
+    if (!table) return;
+    if (!blockers.length) {
+        table.innerHTML = '<tbody><tr><td>No blocked issues.</td></tr></tbody>';
+        return;
+    }
+    const rank = p => { const i = bugPriorityOrder.indexOf(p); return i < 0 ? bugPriorityOrder.length : i; };
+    const sorted = blockers.slice().sort((a, b) => rank(a.priority) - rank(b.priority) || (b.ageDays ?? -1) - (a.ageDays ?? -1));
+    const head = ['Key', 'Type', 'Summary', 'Assignee', 'Priority', 'Created', 'Age (d)', 'SP', 'Sprints', 'Last seen'];
+    const body = sorted.map(b => `<tr${b.stale ? ' title="Not in the latest export: its status may have changed since"' : ''}>
+        <td>${escHtml(b.key)}</td>
+        <td>${escHtml(b.type)}</td>
+        <td class="bug-summary">${escHtml(b.summary)}</td>
+        <td>${escHtml(b.assignee)}</td>
+        <td>${escHtml(b.priority)}</td>
+        <td>${escHtml(b.created || '—')}</td>
+        <td>${b.ageDays == null ? '—' : b.ageDays}</td>
+        <td>${b.estimated ? formatBugNumber(b.points, 1) : '—'}</td>
+        <td>${b.sprintsLived}</td>
+        <td>${escHtml(b.lastSprint || '')}${b.stale ? ' ⚠' : ''}</td>
+    </tr>`).join('');
+    table.innerHTML = `<thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
+}
+
+async function loadBlockerNotes() {
+    try {
+        const response = await fetch('./data/blockers-summary.json');
+        if (!response.ok) return [];
+        const data = await response.json();
+        return Array.isArray(data?.themes) ? data.themes : [];
+    } catch (error) {
+        console.warn('Unable to load blockers-summary.json:', error);
+        return [];
+    }
+}
+
+// Top of the Blockers tab: what each blocked issue is about, grouped by theme.
+function renderBlockerSummary(current, themes = [], newestSprint = '') {
+    const el = document.querySelector('[data-blocker-summary]');
+    if (!el) return;
+    const list = current?.blockers || [];
+    if (!list.length) {
+        el.innerHTML = '';
+        return;
+    }
+    const byKey = new Map(list.map(b => [b.key, b]));
+    const used = new Set();
+    const groups = themes.map(theme => ({
+        name: theme.name,
+        items: Object.entries(theme.issues || {})
+            .filter(([key]) => byKey.has(key))
+            .map(([key, text]) => ({ b: byKey.get(key), text }))
+    })).filter(g => g.items.length);
+    groups.forEach(g => g.items.forEach(i => used.add(i.b.key)));
+
+    // Blocked issues with no sentence yet: show their Jira title.
+    const rest = list.filter(b => !used.has(b.key)).map(b => ({ b, text: b.summary }));
+    if (rest.length) {
+        const other = groups.find(g => g.name === 'Other');
+        if (other) other.items.push(...rest);
+        else groups.push({ name: 'Other', items: rest });
+    }
+
+    el.innerHTML = groups.map(g => `
+        <div class="blocker-group">
+            <div class="blocker-group__title">${escHtml(g.name)} <span>${g.items.length}</span></div>
+            <ul>${g.items.map(({ b, text }) => `
+                <li><strong>${escHtml(b.key)}</strong> ${escHtml(text)}
+                    <span class="blocker-owner">${escHtml(b.assignee)}${b.stale ? ` · last seen in ${escHtml(b.lastSprint)} ⚠` : ''}</span></li>`).join('')}
+            </ul>
+        </div>`).join('');
+}
+
+function renderBlockersFromState() {
+    if (!blockersState) return;
+    const { current, themes, newestSprint } = blockersState;
+    renderBlockerSummary(current, themes, newestSprint);
+    renderBlockerKpis(current.summary, current.blockers.filter(b => b.stale).length);
+    renderBlockerTable(current.blockers);
+}
+
+async function loadBlockersSection(sprintMeta = [], teamMembers = []) {
+    const section = document.getElementById('blockers-section');
+    if (!section) return;
+    const messageEl = section.querySelector('[data-blockers-message]');
+    const subtitleEl = section.querySelector('[data-blockers-subtitle]');
+    const requestId = ++blockersRequestId;
+    const setMessage = text => {
+        if (!messageEl) return;
+        messageEl.style.display = text ? 'block' : 'none';
+        messageEl.textContent = text || '';
+    };
+    const clearAll = text => {
+        blockersState = null;
+        renderBlockerKpis(null);
+        renderBlockerTable([]);
+        renderBlockerSummary(null);
+        setMessage(text);
+    };
+
+    if (hasNoSelectedMembers(teamMembers)) return clearAll('No members selected.');
+    const entries = sprintMeta.filter(e => e?.csvFile);
+    if (!entries.length) return clearAll('No CSV exports configured.');
+
+    setMessage('Loading blockers...');
+    const filterActive = teamMembers.length < getActiveMembers(teamCache).length;
+    const selectedNames = filterActive ? new Set(teamMembers.map(m => m?.name).filter(Boolean)) : null;
+
+    const results = await Promise.all(entries.map(async entry => {
+        try {
+            const rows = await loadCsvRows(`./data/${entry.csvFile}`);
+            const analysis = analyzeBugsFromRows(rows, selectedNames);
+            return analysis ? { name: String(entry.name || '').trim(), analysis } : null;
+        } catch (error) {
+            console.warn('Unable to load CSV for blockers:', entry.csvFile, error);
+            return null;
+        }
+    }));
+    if (requestId !== blockersRequestId) return;
+
+    const valid = results.filter(Boolean);
+    if (!valid.length) return clearAll('Unable to read blockers from the sprint CSVs.');
+
+    // Sprints are ordered oldest -> newest: the last export that mentions an issue holds its current status.
+    const latestStatus = new Map();
+    const lastBlockedRow = new Map();
+    valid.forEach(result => {
+        result.analysis.statusByKey.forEach((status, key) => latestStatus.set(key, { status, sprint: result.name }));
+        result.analysis.blockers.forEach(b => lastBlockedRow.set(b.key, { ...b, lastSprint: result.name }));
+    });
+    const newestSprint = valid[valid.length - 1].name;
+    const blockers = [];
+    latestStatus.forEach((info, key) => {
+        if (!normalizeStatusKey(info.status).includes('block')) return;
+        const row = lastBlockedRow.get(key);
+        if (row) blockers.push({ ...row, stale: row.lastSprint !== newestSprint });
+    });
+
+    const summary = summarizeBlockers({ blockers, issues: latestStatus.size });
+    blockersState = { newestSprint, themes: await loadBlockerNotes(), current: { summary, blockers } };
+    if (requestId !== blockersRequestId) return;
+    if (subtitleEl) {
+        subtitleEl.textContent = `Issues whose latest status is Blocked, across all sprints. Not tied to the sprint selector. Latest export: ${newestSprint}.`;
+    }
+    setMessage(blockers.length ? '' : 'No blocked issues.');
+    renderBlockersFromState();
 }
 
 async function loadBugsSection(sprintMeta = [], idx = 0, teamMembers = []) {
@@ -4609,7 +4845,7 @@ function renderMemberChart(canvas, labels, datasets) {
     window.addEventListener('resize', hide);
 })();
 
-// ===== Report tabs (Story Points / Bugs) =====
+// ===== Report tabs (Story Points / Bugs / Blockers) =====
 function activateReportTab(name, { focus = false } = {}) {
     const tabs = Array.from(document.querySelectorAll('[data-report-tab]'));
     const panels = Array.from(document.querySelectorAll('[data-report-panel]'));

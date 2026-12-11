@@ -1,0 +1,62 @@
+{
+  "_comment": "Short plain-language sentence per blocked ticket, written from its Jira title. Edit or add keys freely; blocked tickets missing here show their Jira title under 'Other'.",
+  "themes": [
+    {
+      "name": "Firebase and push notifications",
+      "issues": {
+        "HED-1009": "Validate push notifications for verified and rejected numbers on iOS.",
+        "HED-1032": "Test push notifications on a physical iPhone.",
+        "HED-1049": "Test Firebase on a real device together with Nicolás.",
+        "HED-2393": "Implement the new Firebase keys.",
+        "HED-505": "Spike: understand how Firebase logs are stored and what information they hold.",
+        "HED-506": "Spike: automate Android alerts and notifications with Firebase.",
+        "HED-507": "Spike: automate iOS alerts and notifications.",
+        "HED-938": "Spike: show in-app notifications about blocked numbers on iOS."
+      }
+    },
+    {
+      "name": "DEV and STG environments",
+      "issues": {
+        "HED-1606": "SMTP authentication fails on DEV and STG.",
+        "HED-1762": "Set up the subdomain for the DEV environment.",
+        "HED-965": "Configure dev.cordobalegal.com and activate the full dev environment."
+      }
+    },
+    {
+      "name": "Call blocking and phone numbers",
+      "issues": {
+        "HED-1409": "In Admin, the \"Blocking\" option does not work for rejected numbers.",
+        "HED-829": "Calls are not blocked in the T-Mobile testing.",
+        "HED-2053": "Spike: find out why tapping USSD commands does not open the Phone app.",
+        "HED-2125": "Improve the phone-number validation."
+      }
+    },
+    {
+      "name": "iOS app",
+      "issues": {
+        "HED-567": "Create an iOS App Store account or access for Joey.",
+        "HED-1469": "The first-login button/link does not move to the next view on iOS (spike).",
+        "HED-1505": "Spike: define how to store the 3 variables of \"Inbound Call Settings\" on iOS."
+      }
+    },
+    {
+      "name": "Integrations, data and analytics",
+      "issues": {
+        "HED-1423": "Create a webhook to sync phone numbers.",
+        "HED-2086": "Fix the sync issues so transactions show in Casetrack.",
+        "HED-1575": "Spike: find out why and where Kazoo calls the CX backend.",
+        "HED-866": "Implement Google Analytics in the Login section.",
+        "HED-1950": "Delete one client's record from the leads table."
+      }
+    },
+    {
+      "name": "Other",
+      "issues": {
+        "HED-477": "Android shows an unknown error on the dashboard screen.",
+        "HED-898": "Check the testing form.",
+        "HED-899": "Check 4 use cases.",
+        "HED-2178": "Develop an improvement proposal for the bot Tier 1 uses to report issues."
+      }
+    }
+  ]
+}
