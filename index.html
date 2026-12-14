@@ -595,16 +595,24 @@
             }
 
             // JIRA exports carry no date in the file name: use the modified time of the
-            // newest sprint's CSV (last entry in data/sprints.json).
+            // newest sprint CSV that actually exists. data/sprints.json can list a future
+            // sprint whose CSV is not exported yet, so walk back until one is found.
             function readJiraDate(card) {
                 return fetchText('jira/data/sprints.json').then(function (text) {
                     var sprints = JSON.parse(text).sprints;
-                    var csvFile = sprints[sprints.length - 1].csvFile;
-                    return fetch('jira/data/' + encodeURI(csvFile), { method: 'HEAD', cache: 'no-store' });
-                }).then(function (r) {
-                    var modified = r.ok && r.headers.get('Last-Modified');
-                    var date = modified ? new Date(modified) : null;
-                    if (date && !isNaN(date.getTime())) setUpdated(card, date);
+                    var i = sprints.length - 1;
+                    function tryNext() {
+                        if (i < 0) return;
+                        var csvFile = sprints[i--].csvFile;
+                        if (!csvFile) return tryNext();
+                        return fetch('jira/data/' + encodeURI(csvFile), { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+                            var modified = r.ok && r.headers.get('Last-Modified');
+                            var date = modified ? new Date(modified) : null;
+                            if (date && !isNaN(date.getTime())) setUpdated(card, date);
+                            else return tryNext();
+                        }, tryNext);
+                    }
+                    return tryNext();
                 });
             }
 

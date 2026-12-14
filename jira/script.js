@@ -1256,7 +1256,23 @@ async function loadSprintTrends() {
         const optionsSource = sprintMeta;
         const optionsHtml = optionsSource.map((s, idx) => `<option value="${idx}">${s.name}</option>`).join('');
         selectEl.innerHTML = optionsHtml;
-        selectEl.value = String(optionsSource.length - 1);
+
+        // A sprint is only shown by default when it is BOTH configured in sprints.json
+        // AND its CSV export exists in data/sprints-csv. Otherwise fall back to the
+        // previous sprint that has both (e.g. Sprint 28 is listed but not exported yet).
+        let defaultIdx = optionsSource.length - 1;
+        for (; defaultIdx >= 0; defaultIdx--) {
+            const csvFile = optionsSource[defaultIdx]?.csvFile;
+            if (!csvFile) continue;
+            try {
+                const rows = await loadCsvRows(`./data/${csvFile}`);
+                if (rows.length) break;
+            } catch (error) {
+                console.warn(`Sprint "${optionsSource[defaultIdx].name}" has no CSV export yet, showing the previous sprint:`, csvFile);
+            }
+        }
+        if (defaultIdx < 0) defaultIdx = optionsSource.length - 1;
+        selectEl.value = String(defaultIdx);
 
         const resolveSprintData = (idx) => {
             const metaEntry = optionsSource[idx] || null;
